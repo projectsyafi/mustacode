@@ -815,15 +815,9 @@ const fmtClock = s => { s = Math.max(0, Math.ceil(s)); return `${Math.floor(s / 
 const PartySound = {
   enabled: true,
   context: null, musicTimer: null, musicStep: 0,
-  addToggle() {
-    const bar = $('.bar-in', $('#top')); if (!bar) return;
-    bar.classList.add('party-header');
-    const button = document.createElement('button');
-    button.id = 'party-sound'; button.type = 'button'; button.className = 'btn sm party-sound-toggle';
-    button.onclick = () => this.toggle();
-    bar.appendChild(button); this.updateToggle();
-  },
   updateToggle() {
+    const widget = $('#buddy-widget'), active = location.hash.startsWith('#/party');
+    if (widget) widget.classList.toggle('in-party', active);
     const button = $('#party-sound'); if (!button) return;
     button.textContent = this.enabled ? 'Sound on' : 'Sound off';
     button.setAttribute('aria-pressed', String(this.enabled));
@@ -882,6 +876,30 @@ const PartySound = {
   stopMusic() { if (this.musicTimer !== null) clearInterval(this.musicTimer); this.musicTimer = null; },
   stop() { this.stopMusic(); }
 };
+function initBuddy() {
+  const widget = $('#buddy-widget'), button = $('#buddy-button'), bubble = $('#buddy-bubble'), tip = $('#buddy-tip'), close = $('#buddy-close'), sound = $('#party-sound');
+  if (!widget || !button || !bubble || !tip || !close || !sound) return;
+  const tips = {
+    home: ['Pick a small step and try it.', 'A good debugging habit: change one thing at a time.'],
+    lessons: ['Change one line, then run it.', 'If something breaks, undo one change at a time.'],
+    games: ['Read the prompt before choosing.', 'Take a breath; a careful answer beats a rushed one.'],
+    party: ['Use the current code on the teacher screen.', 'Keep the teacher tab open while the class plays.']
+  };
+  let tipIndex = 0;
+  const hide = () => { bubble.hidden = true; button.setAttribute('aria-expanded', 'false'); };
+  button.addEventListener('click', () => {
+    const route = location.hash.replace(/^#\/?/, '').split('/')[0];
+    const section = route === 'play' ? 'games' : route || 'home';
+    const options = tips[section] || tips.home;
+    tip.textContent = options[tipIndex++ % options.length];
+    bubble.hidden = false; button.setAttribute('aria-expanded', 'true');
+  });
+  close.addEventListener('click', hide);
+  sound.addEventListener('click', () => PartySound.toggle());
+  document.addEventListener('click', event => { if (!widget.contains(event.target)) hide(); });
+  document.addEventListener('keydown', event => { if (event.key === 'Escape') hide(); });
+  PartySound.updateToggle();
+}
 document.addEventListener('click', event => {
   if (!location.hash.startsWith('#/party')) return;
   const target = event.target.closest('button, a, .opt, .piece, .slot');
@@ -1147,12 +1165,12 @@ function setHeader(variant, right) {
   const mark = `<span class="logo" aria-hidden="true">&lt;/&gt;</span><span class="word">MUSTA<b>CODE</b></span>`;
   if (variant === 'min') {
     h.innerHTML = `<div class="bar-in"><span class="brand">${mark}</span><span class="who">${esc(right || '')}</span></div>`;
-    if (location.hash.startsWith('#/party')) PartySound.addToggle();
+    PartySound.updateToggle();
     return;
   }
   h.innerHTML = `<div class="bar-in"><a class="brand" href="#/" aria-label="MUSTACODE home">${mark}</a>
     <nav aria-label="Main">${[['Home', '#/'], ['Lessons', '#/lessons'], ['Games', '#/games'], ['Party Mode', '#/party']].map(([n, u]) => `<a href="${u}" class="${n === NAV ? 'on' : ''}"${n === NAV ? ' aria-current="page"' : ''}>${n}</a>`).join('')}</nav></div>`;
-  if (location.hash.startsWith('#/party')) PartySound.addToggle();
+  PartySound.updateToggle();
 }
 
 const LVL_NOTE = { 1: 'Warm-up. One idea at a time.', 2: 'Mixing a few ideas together.', 3: 'Trickier. Read carefully.' };
@@ -1246,5 +1264,6 @@ function route() {
   }
   page404(app);
 }
+initBuddy();
 addEventListener('hashchange', route);
 addEventListener('DOMContentLoaded', route);

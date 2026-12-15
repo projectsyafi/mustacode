@@ -19,8 +19,9 @@ with a live code may access its messages, so use first names only and do not
 send sensitive information.
 
 Party mode plays a soft original background tune and interaction sound effects.
-Use the Sound on/off button in the header to mute or enable sounds on your device.
-Sound starts after you create or join a party because browsers block autoplay.
+Use Sound on/off beside Byte in the lower-right corner to mute or enable sounds
+on your device. Sound starts after you create or join a party because browsers
+block autoplay. Click Byte for short, page-specific tips.
 
 Without Supabase configuration, party mode falls back to BroadcastChannel and
 localStorage and only works in tabs of the same browser:

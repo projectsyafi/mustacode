@@ -13,6 +13,27 @@
   <header id="top"></header>
   <main id="app"></main>
   <footer id="foot">MUSTACODE · Build 1 · A study tool for basic web development. No accounts, nothing is saved.</footer>
+  <aside id="buddy-widget" class="buddy-widget" aria-label="MUSTACODE code companion">
+    <div id="buddy-bubble" class="buddy-bubble" hidden>
+      <div class="buddy-bubble-head"><b>Byte</b><button id="buddy-close" type="button" aria-label="Close tip">×</button></div>
+      <p id="buddy-tip" role="status" aria-live="polite"></p>
+    </div>
+    <div class="buddy-actions">
+      <button id="party-sound" class="btn sm party-sound-toggle" type="button" aria-pressed="true">Sound on</button>
+      <button id="buddy-button" class="buddy-button" type="button" aria-label="Ask Byte for a tip" aria-controls="buddy-bubble" aria-expanded="false">
+        <svg viewBox="0 0 56 56" aria-hidden="true">
+          <path d="M28 10V5" stroke="#16161a" stroke-width="3" stroke-linecap="round"/>
+          <circle cx="28" cy="5" r="3" fill="#ff5b2e"/>
+          <rect x="8" y="12" width="40" height="36" rx="10" fill="#fffdf8" stroke="#16161a" stroke-width="3"/>
+          <path d="M8 24H4M48 24h4" stroke="#16161a" stroke-width="3" stroke-linecap="round"/>
+          <circle cx="21" cy="28" r="4" fill="#ff5b2e"/>
+          <circle cx="35" cy="28" r="4" fill="#ff5b2e"/>
+          <path d="M21 38h14" stroke="#16161a" stroke-width="3" stroke-linecap="round"/>
+        </svg>
+        <span>Byte</span>
+      </button>
+    </div>
+  </aside>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="config.js"></script>
   <script src="app.js"></script>

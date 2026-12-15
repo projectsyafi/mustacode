@@ -26,8 +26,9 @@ Without Supabase settings in `config.js`, party mode falls back to local browser
 messaging and only works in tabs of the same browser.
 
 Party mode has a soft original background tune and interaction sound effects.
-Use the **Sound on/off** button in the header to mute or enable them on your device.
-Sound begins after you create or join a party because browsers block autoplay.
+Use **Sound on/off** beside Byte in the lower-right corner to mute or enable
+them on your device. Sound begins after you create or join a party because
+browsers block autoplay. Byte can be clicked for short, page-specific tips.
 
 ## Run locally
 
