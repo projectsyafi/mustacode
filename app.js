@@ -732,7 +732,9 @@ const Net = {
   bc: null, seen: new Set(), on: null, client: null, channel: null,
   mode: 'local', callbacks: {}, pending: null, storageListening: false,
   init(code, callbacks = {}) {
+    const receiver = this.on;
     this.stop();
+    this.on = receiver;
     this.seen.clear();
     this.callbacks = callbacks;
     const config = window.MUSTACODE_SUPABASE || {};
