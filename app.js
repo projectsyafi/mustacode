@@ -812,12 +812,91 @@ let P = {};                       // the one party this tab is part of
 const BOT_NAMES = ['Aiman', 'Siti', 'Wei', 'Kumar', 'Nur', 'Daniel', 'Mei', 'Hadi', 'Farah', 'Zack', 'Lina', 'Raj'];
 const refresh = () => { if (P && P.render) P.render(); };
 const fmtClock = s => { s = Math.max(0, Math.ceil(s)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
+const PartySound = {
+  enabled: true,
+  context: null, musicTimer: null, musicStep: 0,
+  addToggle() {
+    const bar = $('.bar-in', $('#top')); if (!bar) return;
+    bar.classList.add('party-header');
+    const button = document.createElement('button');
+    button.id = 'party-sound'; button.type = 'button'; button.className = 'btn sm party-sound-toggle';
+    button.onclick = () => this.toggle();
+    bar.appendChild(button); this.updateToggle();
+  },
+  updateToggle() {
+    const button = $('#party-sound'); if (!button) return;
+    button.textContent = this.enabled ? 'Sound on' : 'Sound off';
+    button.setAttribute('aria-pressed', String(this.enabled));
+    button.setAttribute('aria-label', this.enabled ? 'Mute party sound' : 'Enable party sound');
+  },
+  toggle() {
+    this.enabled = !this.enabled;
+    if (this.enabled) {
+      if ((P.role === 'host' || P.role === 'student') && P.phase !== 'final' && P.phase !== 'closed') this.startMusic();
+      this.effect('click');
+    } else this.stopMusic();
+    this.updateToggle();
+  },
+  ensureContext() {
+    if (!this.enabled) return false;
+    const Audio = window.AudioContext || window.webkitAudioContext;
+    if (!Audio) return false;
+    try { this.context = this.context || new Audio(); } catch (error) { console.error('Party audio is unavailable:', error); return false; }
+    if (this.context.state === 'suspended') this.context.resume().catch(error => console.error('Could not resume party audio:', error));
+    return true;
+  },
+  tone(frequency, duration, delay, volume, type) {
+    const ctx = this.context, start = ctx.currentTime + delay;
+    const oscillator = ctx.createOscillator(), gain = ctx.createGain();
+    oscillator.type = type; oscillator.frequency.setValueAtTime(frequency, start);
+    gain.gain.setValueAtTime(0.0001, start);
+    gain.gain.exponentialRampToValueAtTime(volume, start + 0.02);
+    gain.gain.exponentialRampToValueAtTime(0.0001, start + duration);
+    oscillator.connect(gain); gain.connect(ctx.destination);
+    oscillator.start(start); oscillator.stop(start + duration + 0.02);
+  },
+  effect(name) {
+    if (!this.ensureContext()) return;
+    const patterns = {
+      click: [[740, 0.06, 0, 0.018, 'sine']],
+      join: [[523, 0.13, 0, 0.025, 'sine'], [659, 0.17, 0.1, 0.025, 'sine']],
+      start: [[523, 0.13, 0, 0.022, 'triangle'], [659, 0.13, 0.1, 0.022, 'triangle'], [784, 0.22, 0.2, 0.025, 'triangle']],
+      question: [[659, 0.1, 0, 0.018, 'sine'], [784, 0.15, 0.08, 0.02, 'sine']],
+      correct: [[659, 0.12, 0, 0.025, 'sine'], [784, 0.12, 0.1, 0.025, 'sine'], [988, 0.22, 0.2, 0.028, 'sine']],
+      wrong: [[392, 0.12, 0, 0.022, 'sine'], [330, 0.2, 0.1, 0.022, 'sine']],
+      finish: [[523, 0.13, 0, 0.022, 'triangle'], [659, 0.13, 0.1, 0.022, 'triangle'], [784, 0.13, 0.2, 0.022, 'triangle'], [1047, 0.28, 0.3, 0.026, 'triangle']]
+    };
+    (patterns[name] || []).forEach(note => this.tone(...note));
+  },
+  startMusic() {
+    if (!this.ensureContext() || this.musicTimer !== null) return;
+    const melody = [523.25, 659.25, 783.99, 659.25, 587.33, 698.46, 880, 698.46, 523.25, 659.25, 783.99, 1046.5, 880, 783.99, 659.25, 587.33];
+    const playStep = () => {
+      if (!this.enabled || !this.context) return;
+      const step = this.musicStep++ % melody.length, note = melody[step];
+      this.tone(note, 0.28, 0, 0.014, 'sine');
+      if (step % 4 === 0) this.tone(note / 2, 0.38, 0, 0.005, 'triangle');
+    };
+    playStep(); this.musicTimer = setInterval(playStep, 420);
+  },
+  stopMusic() { if (this.musicTimer !== null) clearInterval(this.musicTimer); this.musicTimer = null; },
+  stop() { this.stopMusic(); }
+};
+document.addEventListener('click', event => {
+  if (!location.hash.startsWith('#/party')) return;
+  const target = event.target.closest('button, a, .opt, .piece, .slot');
+  if (target && target.id !== 'party-sound' && !target.disabled) PartySound.effect('click');
+}, true);
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) PartySound.stopMusic();
+  else if ((P.role === 'host' || P.role === 'student') && P.phase !== 'final' && P.phase !== 'closed') PartySound.startMusic();
+});
 
 function partyReset() {
   if (P.role === 'host') { clearInterval(P.timer); (P.botTimers || []).forEach(clearTimeout); Net.send({ t: 'close', code: P.code }); }
   if (P.role === 'student' && P.code) Net.send({ t: 'leave', code: P.code, id: P.id });
   clearInterval(P.joinRetry); clearTimeout(P.joinTimeout);
-  P = {}; Net.stop(); setHeader('main');
+  P = {}; Net.stop(); PartySound.stop(); setHeader('main');
 }
 const ranked = players => { const a = Object.values(players).sort((x, y) => y.score - x.score); let r = 0, last = null; a.forEach((p, i) => { if (p.score !== last) { r = i + 1; last = p.score; } p.rank = r; }); return a; };
 
@@ -825,6 +904,7 @@ const ranked = players => { const a = Object.values(players).sort((x, y) => y.sc
 function hostCreate(o) {
   partyReset();
   P = { role: 'host', code: String(int(100000, 999999)), ...o, phase: 'lobby', players: {}, qs: genQuestions(o.game, o.topic, o.level, o.count), qi: -1, remaining: 0, paused: false, answers: {}, botTimers: [], timer: null, lastSec: -1 };
+  PartySound.startMusic(); PartySound.effect('start');
   Net.on = hostRecv;
   const code = P.code;
   Net.init(P.code, {
@@ -838,6 +918,7 @@ function hostRecv(m) {
     const nm = String(m.name || '').trim().slice(0, 16);
     if (!nm) return Net.send({ t: 'reject', code: P.code, to: m.id, why: 'Please type a name.' });
     if (Object.values(P.players).some(p => p.name.toLowerCase() === nm.toLowerCase() && p.id !== m.id)) return Net.send({ t: 'reject', code: P.code, to: m.id, why: 'That name is already taken. Try another one.' });
+    PartySound.effect('join');
     P.players[m.id] = { id: m.id, name: nm, score: 0 };
     Net.send({ t: 'joined', code: P.code, to: m.id, game: P.game, topic: P.topic, level: P.level, count: P.count });
     Net.send({ t: 'lobby', code: P.code, n: Object.keys(P.players).length }); refresh();
@@ -851,6 +932,7 @@ function addBots() {
 }
 function hostStart() {
   if (!Object.keys(P.players).length) return false;
+  PartySound.effect('start');
   Net.send({ t: 'start', code: P.code }); hostNext(); return true;
 }
 function hostNext() {
@@ -892,6 +974,7 @@ function hostReveal() {
 }
 function hostFinal() {
   clearInterval(P.timer); (P.botTimers || []).forEach(clearTimeout); P.phase = 'final';
+  PartySound.effect('finish'); PartySound.stopMusic();
   const board = ranked(P.players).map(p => ({ id: p.id, name: p.name, score: p.score, rank: p.rank }));
   Net.send({ t: 'final', code: P.code, board }); refresh();
 }
@@ -900,13 +983,14 @@ function hostFinal() {
 function studentJoin(code, name, fail) {
   partyReset(); const id = uid();
   P = { role: 'student', code: String(code).trim(), id, name: name.trim().slice(0, 16), phase: 'joining', score: 0, n: 1 };
+  PartySound.startMusic();
   let ok = false;
   const joinMessage = { t: 'join', code: P.code, id, name: P.name };
   const stopJoining = () => { clearInterval(P.joinRetry); clearTimeout(P.joinTimeout); };
   Net.on = m => {
     if (m.to && m.to !== P.id) return;
-    if (m.t === 'joined') { ok = true; stopJoining(); Object.assign(P, { game: m.game, topic: m.topic, level: m.level, count: m.count, phase: 'waiting' }); Net.on = studentRecv; location.hash = '#/party/play'; }
-    else if (m.t === 'reject') { ok = true; stopJoining(); fail(m.why); P = {}; Net.stop(); }
+    if (m.t === 'joined') { ok = true; stopJoining(); PartySound.effect('join'); Object.assign(P, { game: m.game, topic: m.topic, level: m.level, count: m.count, phase: 'waiting' }); Net.on = studentRecv; location.hash = '#/party/play'; }
+    else if (m.t === 'reject') { ok = true; stopJoining(); fail(m.why); P = {}; Net.stop(); PartySound.stop(); }
   };
   Net.init(P.code, {
     onReady: () => {
@@ -916,7 +1000,7 @@ function studentJoin(code, name, fail) {
       P.joinRetry = setInterval(() => { if (!ok && P.phase === 'joining') Net.send(joinMessage); }, 1000);
     },
     onError: message => {
-      if (P.phase === 'joining') { ok = true; stopJoining(); fail(message); P = {}; Net.stop(); }
+      if (P.phase === 'joining') { ok = true; stopJoining(); fail(message); P = {}; Net.stop(); PartySound.stop(); }
     }
   });
   P.joinTimeout = setTimeout(() => {
@@ -925,18 +1009,18 @@ function studentJoin(code, name, fail) {
       fail(Net.mode === 'remote'
         ? 'No party found with that code. Check the code and make sure the teacher is connected and the party is still open.'
         : 'No party found with that code. Check the code, and make sure the teacher\'s tab is still open in the same browser.');
-      P = {}; Net.stop();
+      P = {}; Net.stop(); PartySound.stop();
     }
   }, 10000);
 }
 function studentRecv(m) {
   if (m.to && m.to !== P.id) return;
   if (m.t === 'lobby') { P.n = m.n; if (P.phase === 'waiting') { const e = $('#pn'); if (e) e.textContent = m.n; } }
-  else if (m.t === 'q') { Object.assign(P, { phase: 'question', index: m.index, total: m.total, pub: m.pub, time: m.time, remaining: m.time, paused: false, locked: false }); refresh(); }
+  else if (m.t === 'q') { PartySound.effect('question'); Object.assign(P, { phase: 'question', index: m.index, total: m.total, pub: m.pub, time: m.time, remaining: m.time, paused: false, locked: false }); refresh(); }
   else if (m.t === 'tick') { P.remaining = m.remaining; P.paused = m.paused; const t = $('#ptm'); if (t) { t.textContent = fmtClock(m.remaining); t.classList.toggle('low', m.remaining <= 10); } const pb = $('#pausebar'); if (pb) pb.hidden = !m.paused; }
-  else if (m.t === 'reveal') { const r = m.results[P.id] || { ok: false, pts: 0, total: P.score, rank: '-' }; P.score = r.total; P.res = { ...r, correctText: m.correctText, why: m.why, last: m.last }; P.phase = 'result'; setHeader('min', `${P.name} · ${P.score} pts`); refresh(); }
-  else if (m.t === 'final') { P.phase = 'final'; P.board = m.board; refresh(); }
-  else if (m.t === 'close') { if (P.phase !== 'final') { P.phase = 'closed'; refresh(); } }
+  else if (m.t === 'reveal') { const r = m.results[P.id] || { ok: false, pts: 0, total: P.score, rank: '-' }; PartySound.effect(r.ok ? 'correct' : 'wrong'); P.score = r.total; P.res = { ...r, correctText: m.correctText, why: m.why, last: m.last }; P.phase = 'result'; setHeader('min', `${P.name} · ${P.score} pts`); refresh(); }
+  else if (m.t === 'final') { PartySound.effect('finish'); PartySound.stopMusic(); P.phase = 'final'; P.board = m.board; refresh(); }
+  else if (m.t === 'close') { if (P.phase !== 'final') { PartySound.stopMusic(); P.phase = 'closed'; refresh(); } }
 }
 
 /* ------------------------------ VIEWS ------------------------------ */
@@ -1061,9 +1145,14 @@ let NAV = 'Home';
 function setHeader(variant, right) {
   const h = $('#top'); if (!h) return;
   const mark = `<span class="logo" aria-hidden="true">&lt;/&gt;</span><span class="word">MUSTA<b>CODE</b></span>`;
-  if (variant === 'min') { h.innerHTML = `<div class="bar-in"><span class="brand">${mark}</span><span class="who">${esc(right || '')}</span></div>`; return; }
+  if (variant === 'min') {
+    h.innerHTML = `<div class="bar-in"><span class="brand">${mark}</span><span class="who">${esc(right || '')}</span></div>`;
+    if (location.hash.startsWith('#/party')) PartySound.addToggle();
+    return;
+  }
   h.innerHTML = `<div class="bar-in"><a class="brand" href="#/" aria-label="MUSTACODE home">${mark}</a>
     <nav aria-label="Main">${[['Home', '#/'], ['Lessons', '#/lessons'], ['Games', '#/games'], ['Party Mode', '#/party']].map(([n, u]) => `<a href="${u}" class="${n === NAV ? 'on' : ''}"${n === NAV ? ' aria-current="page"' : ''}>${n}</a>`).join('')}</nav></div>`;
+  if (location.hash.startsWith('#/party')) PartySound.addToggle();
 }
 
 const LVL_NOTE = { 1: 'Warm-up. One idea at a time.', 2: 'Mixing a few ideas together.', 3: 'Trickier. Read carefully.' };

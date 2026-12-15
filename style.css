@@ -35,6 +35,8 @@ mark { background: linear-gradient(transparent 58%, var(--accent) 58% 92%, trans
 /* ---------- header / footer ---------- */
 #top { background: var(--paper); border-bottom: 2px solid var(--ink); position: sticky; top: 0; z-index: 20; }
 .bar-in { max-width: 1320px; margin: 0 auto; padding: 12px 24px; display: flex; align-items: center; justify-content: space-between; gap: 20px; }
+.bar-in.party-header { gap: 12px; }
+.party-sound-toggle { flex: none; white-space: nowrap; font-size: .85rem; }
 .brand { display: flex; align-items: center; gap: 10px; text-decoration: none; font-weight: 700; }
 .logo { display: grid; place-items: center; width: 34px; height: 34px; background: var(--ink); color: var(--accent); border-radius: 7px; font: 700 .8rem var(--mono); }
 .word { font-size: 1.25rem; letter-spacing: .04em; } .word b { color: var(--accent); font-weight: 700; }
@@ -227,6 +229,7 @@ i.circle { border-radius: 50%; } i.triangle { clip-path: polygon(50% 0, 0 100%, 
 }
 @media (max-width: 560px) {
   body { font-size: 16px; } .bar-in { padding: 10px 14px; } #top nav a { padding: 5px 8px; font-size: .9rem; } .word { display: none; } .page, .lab { padding-inline: 14px; }
+  .bar-in.party-header { flex-wrap: wrap; gap: 8px; } .bar-in.party-header nav { order: 3; width: 100%; justify-content: space-between; } .party-sound-toggle { font-size: .78rem; padding: .35em .65em; }
   .bigcode { font-size: 3rem; } .podium { gap: 6px; } .pod { width: 30%; } .stage { height: 280px; }
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; scroll-behavior: auto !important; } }

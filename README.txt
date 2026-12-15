@@ -18,6 +18,10 @@ another browser/device. Party traffic uses public Realtime channels; anyone
 with a live code may access its messages, so use first names only and do not
 send sensitive information.
 
+Party mode plays a soft original background tune and interaction sound effects.
+Use the Sound on/off button in the header to mute or enable sounds on your device.
+Sound starts after you create or join a party because browsers block autoplay.
+
 Without Supabase configuration, party mode falls back to BroadcastChannel and
 localStorage and only works in tabs of the same browser:
   1. Tab 1: Party Mode > Create party > "+ Add 5 demo students" (optional) > Start.
