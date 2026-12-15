@@ -1,10 +1,24 @@
 MUSTACODE - Build 1
 ===================
-Open index.html in a browser (Chrome / Edge / Firefox). No install, no accounts, nothing is saved.
-Files: index.html (page shell) + style.css (all styling) + app.js (all logic).
-Fonts load from Google Fonts when online; the site falls back to system fonts offline.
+Open index.html in a browser (Chrome / Edge / Firefox). Files: index.html,
+style.css, app.js, and config.js. Fonts and Supabase Realtime load online.
 
-Party mode (Build 1): there is no server, so the teacher and students must use TABS OF THE SAME BROWSER.
+Cross-device party setup for GitHub Pages
+-----------------------------------------
+GitHub Pages only hosts the frontend. To connect teachers and students across
+devices, create a Supabase project and configure config.js with its Project URL
+and public anon/publishable key. Never put a service_role or secret key in
+config.js. Enable Realtime and allow public channel access in the Supabase
+dashboard.
+
+Commit and push the site files to GitHub, enable GitHub Pages, then open the
+published site on the teacher's device. Keep the teacher's party tab open for
+the entire game and share its code. Students can join from the same site in
+another browser/device. Party traffic uses public Realtime channels; anyone
+with a live code may access its messages, so use first names only and do not
+send sensitive information.
+
+Without Supabase configuration, party mode falls back to BroadcastChannel and
+localStorage and only works in tabs of the same browser:
   1. Tab 1: Party Mode > Create party > "+ Add 5 demo students" (optional) > Start.
   2. Tab 2: Party Mode > Join party > enter the 6-digit code + a name.
-For real multi-device classes, swap Net.init / Net.send in app.js for a WebSocket or Firebase channel.

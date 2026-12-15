@@ -724,24 +724,86 @@ function soloRun(el, gk, topic, level) {
    PARTY MODE (Guess the Output · Bug Hunter · Code Arrangement)
    Teacher hosts, students join with a code + name. No accounts.
 
-   BUILD 1 NOTE: there is no server yet, so messages travel between tabs
-   of the SAME browser (BroadcastChannel + localStorage). To go multi-device
-   later, replace the body of Net.send / Net.init with a WebSocket or
-   Firebase channel. Nothing else in this file needs to change.
+   Supabase Realtime carries messages across browsers when configured.
+   Without credentials, BroadcastChannel + localStorage keep the same-browser
+   prototype working.
    ===================================================================== */
 const Net = {
-  bc: null, seen: new Set(), on: null, ready: false,
-  init() {
-    if (this.ready) return; this.ready = true;
-    try { this.bc = new BroadcastChannel('mustacode-party'); this.bc.onmessage = e => this.recv(e.data); } catch (e) { }
-    addEventListener('storage', e => { if (e.key === 'mc-msg' && e.newValue) { try { this.recv(JSON.parse(e.newValue)); } catch (x) { } } });
+  bc: null, seen: new Set(), on: null, client: null, channel: null,
+  mode: 'local', callbacks: {}, pending: null, storageListening: false,
+  init(code, callbacks = {}) {
+    this.stop();
+    this.seen.clear();
+    this.callbacks = callbacks;
+    const config = window.MUSTACODE_SUPABASE || {};
+    if (config.url && config.anonKey) {
+      if (!window.supabase || !window.supabase.createClient) {
+        this.report('Supabase Realtime could not load. Check your internet connection and reload.');
+        return;
+      }
+      try {
+        this.client = window.supabase.createClient(config.url, config.anonKey);
+        this.mode = 'remote';
+        const channel = this.client.channel(`mustacode-party-${code}`, { config: { broadcast: { self: false } } })
+          .on('broadcast', { event: 'message' }, ({ payload }) => this.recv(payload));
+        this.channel = channel;
+        channel.subscribe(status => {
+          if (this.channel !== channel) return;
+          if (status === 'SUBSCRIBED') {
+            if (callbacks.onReady) callbacks.onReady();
+          } else if (['CHANNEL_ERROR', 'TIMED_OUT', 'CLOSED'].includes(status)) {
+            this.report(`Could not connect to Supabase Realtime (${status}). Check your project URL, public key, and Realtime settings.`);
+          }
+        });
+        return;
+      } catch (error) {
+        console.error('Could not initialize Supabase Realtime:', error);
+        this.report('Could not connect to Supabase Realtime. Check your project URL and public key.');
+        return;
+      }
+    }
+    this.mode = 'local';
+    try { this.bc = this.bc || new BroadcastChannel('mustacode-party'); this.bc.onmessage = e => this.recv(e.data); } catch (error) { console.error('BroadcastChannel is unavailable:', error); }
+    if (!this.storageListening) {
+      addEventListener('storage', e => { if (e.key === 'mc-msg' && e.newValue) { try { this.recv(JSON.parse(e.newValue)); } catch (error) { console.error('Could not read party message:', error); } } });
+      this.storageListening = true;
+    }
+    if (this.callbacks.onReady) this.callbacks.onReady();
   },
   send(m) {
     m.mid = uid(); this.seen.add(m.mid);
+    if (this.mode === 'remote') {
+      if (!this.channel) return this.report('Party connection is not ready. Please try again.');
+      try {
+        const onError = this.callbacks.onError;
+        this.pending = this.channel.send({ type: 'broadcast', event: 'message', payload: m }).then(status => {
+          if (status !== 'ok') {
+            console.error('Supabase Realtime send failed:', status);
+            if (onError) onError('A party message could not be sent. Check your connection and try again.');
+          }
+        }).catch(error => {
+          console.error('Supabase Realtime send failed:', error);
+          if (onError) onError('A party message could not be sent. Check your connection and try again.');
+        });
+      } catch (error) {
+        console.error('Supabase Realtime send failed:', error);
+        this.report('A party message could not be sent. Check your connection and try again.');
+      }
+      return;
+    }
     if (this.bc) this.bc.postMessage(m);
-    try { localStorage.setItem('mc-msg', JSON.stringify(m)); } catch (e) { }
+    try { localStorage.setItem('mc-msg', JSON.stringify(m)); } catch (error) { console.error('Could not send party message through local storage:', error); }
   },
-  recv(m) { if (!m || this.seen.has(m.mid)) return; this.seen.add(m.mid); if (this.on && P && P.code && m.code === P.code) this.on(m); }
+  recv(m) { if (!m || this.seen.has(m.mid)) return; this.seen.add(m.mid); if (this.on && P && P.code && m.code === P.code) this.on(m); },
+  report(message) { if (this.callbacks.onError) this.callbacks.onError(message); else console.error(message); },
+  stop() {
+    const channel = this.channel, client = this.client, pending = this.pending;
+    this.channel = null; this.client = null; this.pending = null; this.on = null; this.callbacks = {};
+    if (channel && client) {
+      const remove = () => client.removeChannel(channel).catch(error => console.error('Could not close party channel:', error));
+      if (pending) pending.then(remove); else remove();
+    }
+  }
 };
 
 let P = {};                       // the one party this tab is part of
@@ -752,15 +814,21 @@ const fmtClock = s => { s = Math.max(0, Math.ceil(s)); return `${Math.floor(s / 
 function partyReset() {
   if (P.role === 'host') { clearInterval(P.timer); (P.botTimers || []).forEach(clearTimeout); Net.send({ t: 'close', code: P.code }); }
   if (P.role === 'student' && P.code) Net.send({ t: 'leave', code: P.code, id: P.id });
-  P = {}; Net.on = null; setHeader('main');
+  clearInterval(P.joinRetry); clearTimeout(P.joinTimeout);
+  P = {}; Net.stop(); setHeader('main');
 }
 const ranked = players => { const a = Object.values(players).sort((x, y) => y.score - x.score); let r = 0, last = null; a.forEach((p, i) => { if (p.score !== last) { r = i + 1; last = p.score; } p.rank = r; }); return a; };
 
 /* ---------------------------- HOST LOGIC ---------------------------- */
 function hostCreate(o) {
-  partyReset(); Net.init();
+  partyReset();
   P = { role: 'host', code: String(int(100000, 999999)), ...o, phase: 'lobby', players: {}, qs: genQuestions(o.game, o.topic, o.level, o.count), qi: -1, remaining: 0, paused: false, answers: {}, botTimers: [], timer: null, lastSec: -1 };
   Net.on = hostRecv;
+  const code = P.code;
+  Net.init(P.code, {
+    onReady: () => { if (P.role === 'host' && P.code === code) { P.connected = true; refresh(); } },
+    onError: message => { if (P.role === 'host' && P.code === code) { P.connected = false; P.connectionError = message; refresh(); } }
+  });
 }
 function hostRecv(m) {
   if (m.t === 'join') {
@@ -828,16 +896,36 @@ function hostFinal() {
 
 /* --------------------------- STUDENT LOGIC --------------------------- */
 function studentJoin(code, name, fail) {
-  partyReset(); Net.init(); const id = uid();
+  partyReset(); const id = uid();
   P = { role: 'student', code: String(code).trim(), id, name: name.trim().slice(0, 16), phase: 'joining', score: 0, n: 1 };
   let ok = false;
+  const joinMessage = { t: 'join', code: P.code, id, name: P.name };
+  const stopJoining = () => { clearInterval(P.joinRetry); clearTimeout(P.joinTimeout); };
   Net.on = m => {
     if (m.to && m.to !== P.id) return;
-    if (m.t === 'joined') { ok = true; Object.assign(P, { game: m.game, topic: m.topic, level: m.level, count: m.count, phase: 'waiting' }); Net.on = studentRecv; location.hash = '#/party/play'; }
-    else if (m.t === 'reject') { ok = true; fail(m.why); P = {}; Net.on = null; }
+    if (m.t === 'joined') { ok = true; stopJoining(); Object.assign(P, { game: m.game, topic: m.topic, level: m.level, count: m.count, phase: 'waiting' }); Net.on = studentRecv; location.hash = '#/party/play'; }
+    else if (m.t === 'reject') { ok = true; stopJoining(); fail(m.why); P = {}; Net.stop(); }
   };
-  Net.send({ t: 'join', code: P.code, id, name: P.name });
-  setTimeout(() => { if (!ok && P.phase === 'joining') { fail('No party found with that code. Check the code, and make sure the teacher\'s tab is still open (in this prototype both must be in the same browser).'); P = {}; Net.on = null; } }, 2500);
+  Net.init(P.code, {
+    onReady: () => {
+      if (P.phase !== 'joining') return;
+      clearInterval(P.joinRetry);
+      Net.send(joinMessage);
+      P.joinRetry = setInterval(() => { if (!ok && P.phase === 'joining') Net.send(joinMessage); }, 1000);
+    },
+    onError: message => {
+      if (P.phase === 'joining') { ok = true; stopJoining(); fail(message); P = {}; Net.stop(); }
+    }
+  });
+  P.joinTimeout = setTimeout(() => {
+    if (!ok && P.phase === 'joining') {
+      stopJoining();
+      fail(Net.mode === 'remote'
+        ? 'No party found with that code. Check the code and make sure the teacher is connected and the party is still open.'
+        : 'No party found with that code. Check the code, and make sure the teacher\'s tab is still open in the same browser.');
+      P = {}; Net.stop();
+    }
+  }, 10000);
 }
 function studentRecv(m) {
   if (m.to && m.to !== P.id) return;
@@ -892,10 +980,11 @@ function renderHost(el) {
     const url = location.href.split('#')[0] + '#/party/join';
     el.innerHTML = `<div class="page"><div class="lobby"><section class="panel codecard"><div class="muted">Students go to</div><div class="joinurl">${esc(url)}</div><div class="muted">and enter the party code</div><div class="bigcode" aria-label="Party code">${P.code}</div>
       <div class="gameinfo"><b>${G.name}</b><span>${TOPICS[P.topic]} · Level ${P.level} · ${P.count} questions · ${P.time}s each</span></div>
-      <p class="note">Build 1 runs without a server, so students must open the site in another <b>tab of this same browser</b>. Use the demo students to try it alone.</p></section>
+      ${P.connectionError ? `<p class="note">${esc(P.connectionError)}</p>` : Net.mode === 'remote' ? `<p class="note">${P.connected ? 'Connected. Students can join from another browser or device.' : 'Connecting to the party service…'}</p>` : '<p class="note">Same-browser prototype: students must open the site in another tab of this browser. Configure Supabase to allow other browsers and devices to join.</p>'}
+      </section>
       <section class="panel"><div class="panel-h"><h3>Players joined <span class="count">${ids.length}</span></h3><button class="btn sm" id="bots">+ Add 5 demo students</button></div>
       <div class="chips-grid">${ids.map(id => `<span class="pchip${P.players[id].bot ? ' bot' : ''}">${esc(P.players[id].name)}${P.players[id].bot ? '<small>demo</small>' : ''}</span>`).join('') || '<p class="muted">Waiting for students to join…</p>'}</div></section></div>
-      <div class="row-actions between"><button class="btn" id="cancel">Cancel</button><button class="btn primary lg" id="start" ${ids.length ? '' : 'disabled'}>Start game</button></div></div>`;
+      <div class="row-actions between"><button class="btn" id="cancel">Cancel</button><button class="btn primary lg" id="start" ${ids.length && P.connected ? '' : 'disabled'}>Start game</button></div></div>`;
     $('#bots').onclick = addBots; $('#cancel').onclick = () => { partyReset(); location.hash = '#/party'; };
     $('#start').onclick = () => hostStart();
   } else if (P.phase === 'final') {
