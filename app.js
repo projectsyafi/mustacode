@@ -8,7 +8,7 @@
 /* ---------- tiny helpers ---------- */
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
-const rnd = n => Math.floor(Math.random() * n);
+const rnd = n => { try { const u = new Uint32Array(1); crypto.getRandomValues(u); return Math.floor(u[0] / 4294967296 * n); } catch (e) { return Math.floor(Math.random() * n); } };
 const int = (a, b) => a + rnd(b - a + 1);
 const pick = a => a[rnd(a.length)];
 const shuffle = a => { a = [...a]; for (let i = a.length - 1; i > 0; i--) { const j = rnd(i + 1); [a[i], a[j]] = [a[j], a[i]]; } return a; };
@@ -74,12 +74,13 @@ function perturb(s) {
   return pick([() => w.slice().reverse().join(' '), () => s + '!', () => w.length > 1 ? w.slice(0, -1).join(' ') : s + 's', () => s.toUpperCase() === s ? s.toLowerCase() : s.toUpperCase(),
     () => w.length > 1 ? [w[w.length - 1], ...w.slice(1, -1), w[0]].join(' ') : s.split('').reverse().join(''), () => s.replace(/\s/g, ''), () => s.slice(1)])();
 }
+const OUT_PROMPTS = ['What does this code print?', 'What will appear in the console?', 'What is the output of this program?', 'What does the console show after this runs?'];
 function mkGTO(o) {
   const ans = String(o.answer), wr = new Set();
   (o.wrong || []).forEach(w => { if (String(w) !== ans) wr.add(String(w)); });
   let t = 0; while (wr.size < 3 && t++ < 200) { const p = perturb(ans); if (p !== ans) wr.add(p); }
   const opts = shuffle([ans, ...[...wr].slice(0, 3)]);
-  return { pub: { type: 'gto', lang: o.lang, code: o.code, prompt: o.prompt || 'What does this code print?', options: opts }, ans: opts.indexOf(ans), why: o.why };
+  return { pub: { type: 'gto', lang: o.lang, code: o.code, prompt: o.prompt || pick(OUT_PROMPTS), options: opts }, ans: opts.indexOf(ans), why: o.why };
 }
 const jsq = (code, why, wrong, prompt) => mkGTO({ lang: 'js', code, prompt, answer: runJS(code).join('\n'), wrong, why });
 const htq = (code, prompt, answer, wrong, why) => mkGTO({ lang: 'html', code, prompt, answer, wrong, why });
@@ -267,13 +268,260 @@ const ARR = {
   }
 };
 
-/* ---- registry ---- */
+/* =====================================================================
+   MORE VARIETY  (added in Build 1.1)
+   Every template below tests a DIFFERENT idea, not the same idea reworded.
+   ===================================================================== */
+const VN = () => pick(['score', 'total', 'count', 'points', 'sum', 'result', 'value', 'amount']);
+const J = a => a.map(x => JSON.stringify(x)).join(', ');
+
+/* ---------- extra error wording for Bug Hunter ---------- */
+Object.assign(E.html, { comment: 'The comment is written the wrong way', bracket: 'A > is missing at the end of a tag', id: 'Two elements share the same id', labelfor: 'The label does not point to its input', value: 'An attribute value is spelled wrong' });
+Object.assign(E.css, { jscomment: 'The comment uses the wrong symbols', brace: 'An opening brace is missing', paren: 'A closing bracket is missing', comma: 'A comma is missing', calc: 'calc() needs spaces around + and -' });
+Object.assign(E.js, { operator: 'An operator is missing between two values', noquote: 'Text is written without quotes', sep: 'The parts of a for loop are separated with semicolons', swapop: 'The operator is written the wrong way round', cond: 'Both sides of && need a full comparison', selector: 'The selector uses the wrong symbol', call: 'The function is never called because () is missing', index: 'The index is one position too high', redeclare: 'The same variable is declared twice with let' });
+
+/* =====================================================================
+   GUESS THE OUTPUT — JavaScript
+   ===================================================================== */
+GTO.js[1].push(
+  () => { const v = VN(), a = int(2, 8), op = pick(['++', '--']); return jsq(`let ${v} = ${a};\n${v}${op};\n${v}${op};\nconsole.log(${v});`, `${op} changes the value by 1 every time it runs, and here it runs twice.`); },
+  () => { const a = int(3, 12), b = rnd(3) ? int(3, 12) : a; return jsq(`let a = ${a};\nlet b = ${b};\nconsole.log(a > b);\nconsole.log(a === b);`, `a is ${a} and b is ${b}. > asks "is it bigger?" and === asks "is it exactly equal?".`, ['true\ntrue', 'false\nfalse', 'true\nfalse', 'false\ntrue']); },
+  () => { const w = pick(['banana', 'keyboard', 'sunshine', 'pencil', 'rainbow', 'window']); return jsq(`let word = "${w}";\nconsole.log(word.length);\nconsole.log(word.toUpperCase());`, 'length counts the characters and toUpperCase() gives the word in capital letters.', [`${w.length}\n${w}`, `${w.length + 1}\n${w.toUpperCase()}`, `${w.length - 1}\n${w.toUpperCase()}`], pick(['What is shown in the console?', 'What gets printed, line by line?'])); },
+  () => { const n = pick(NAMES), age = int(9, 40), city = pick(['Ipoh', 'Penang', 'Kuching', 'Melaka']); return jsq('let name = "' + n + '";\nlet age = ' + age + ';\nlet city = "' + city + '";\nconsole.log(`${name} lives in ${city} and is ${age}`);', 'Inside backticks, ${ } drops the value of a variable straight into the sentence.', ['${name} lives in ${city} and is ${age}', `${n} lives in ${city} and is ${age + 1}`]); },
+  () => { const a = int(10, 40), b = int(3, 7); return jsq(`console.log(${a} % ${b});\nconsole.log(Math.floor(${a} / ${b}));`, `${a} % ${b} is the remainder after dividing. Math.floor rounds the division down.`, undefined, 'What are the two lines of output?'); },
+  () => { const nums = sample([3, 8, 12, 5, 20, 7, 15, 1], 3); return jsq(`console.log(Math.max(${nums.join(', ')}));\nconsole.log(Math.min(${nums.join(', ')}));`, 'Math.max gives the biggest number and Math.min gives the smallest.'); }
+);
+GTO.js[2].push(
+  () => { const f = sample(WORDS, 4), x = pick(WORDS.filter(w => !f.includes(w))); return jsq(`let list = [${J(f.slice(0, 3))}];\nlist.push("${x}");\nlist.pop();\nlist.shift();\nconsole.log(list.join(", "));\nconsole.log(list.length);`, `push adds to the end, pop removes the last, shift removes the first. Only the middle items are left.`); },
+  () => { const w = pick(['javascript', 'keyboard', 'umbrella', 'notebook']), i = int(1, 4), j = int(5, 8); return jsq(`let text = "${w}";\nconsole.log(text.charAt(${i}));\nconsole.log(text.indexOf("${w[3]}"));\nconsole.log(text.slice(${i}, ${j}));`, 'charAt gives one letter (counting from 0). indexOf gives the position of the first match. slice(a, b) keeps from a up to, but not including, b.'); },
+  () => { const r = int(2, 4), c = int(2, 4); return jsq(`let count = 0;\nfor (let r = 1; r <= ${r}; r++) {\n  for (let c = 1; c <= ${c}; c++) {\n    count++;\n  }\n}\nconsole.log(count);`, `The inner loop runs ${c} times for each of the ${r} outer rounds: ${r} × ${c}.`, undefined, 'How many times is count increased, so what is printed?'); },
+  () => { const m = int(40, 98), t1 = pick([70, 80, 90]), t2 = pick([40, 50, 60]); return jsq(`let mark = ${m};\nlet grade;\n\nif (mark >= ${t1}) {\n  grade = "A";\n} else if (mark >= ${t2}) {\n  grade = "B";\n} else {\n  grade = "C";\n}\nconsole.log("Grade: " + grade);`, `JavaScript checks the conditions from the top and stops at the first true one. mark is ${m}.`, ['Grade: A', 'Grade: B', 'Grade: C', 'Grade: undefined']); },
+  () => { const d = int(1, 3), brk = rnd(2), names = ['Mon', 'Tue', 'Wed']; let code = `let day = ${d};\nswitch (day) {\n`; names.forEach((c, i) => { code += `  case ${i + 1}:\n    console.log("${c}");\n` + (brk || i === 2 ? '    break;\n' : ''); }); code += '}';
+    return jsq(code, brk ? 'break leaves the switch as soon as a case has run.' : 'Without break, the code keeps running into the next cases (this is called fall-through).', ['Mon', 'Tue', 'Wed', 'Mon\nTue', 'Tue\nWed', 'Mon\nTue\nWed']); },
+  () => { const a = int(2, 9), b = int(2, 9), d = int(2, 9); return jsq(`function add(x, y = ${d}) {\n  return x + y;\n}\n\nconsole.log(add(${a}, ${b}));\nconsole.log(add(${a}));`, `When an argument is left out, the default value (${d}) is used for y.`); }
+);
+GTO.js[3].push(
+  () => { const s = int(0, 5), st = int(2, 5); return jsq(`function makeCounter() {\n  let n = ${s};\n  return function () {\n    n += ${st};\n    return n;\n  };\n}\n\nlet next = makeCounter();\nconsole.log(next());\nconsole.log(next());\nconsole.log(next());`, 'The inner function remembers n between calls (a closure), so it keeps growing instead of restarting.', undefined, 'What is printed by the three calls?'); },
+  () => { const n = int(3, 5); return jsq(`function fact(n) {\n  if (n <= 1) return 1;\n  return n * fact(n - 1);\n}\nconsole.log(fact(${n}));`, `fact calls itself with a smaller number until it reaches 1: ${Array.from({ length: n }, (_, i) => n - i).join(' × ')}.`); },
+  () => { const nums = Array.from({ length: 4 }, () => int(1, 9)), init = pick([0, 10, 100]); return jsq(`let nums = [${nums.join(', ')}];\nlet total = nums.reduce((sum, n) => sum + n, ${init});\nconsole.log(total);`, `reduce starts at ${init} and adds each number in turn.`); },
+  () => { const set = pick([[10, 9, 1, 100], [25, 3, 100, 8], [40, 5, 12, 200], [7, 30, 4, 21]]); const num = [...set].sort((a, b) => a - b).join(' '); return jsq(`let nums = [${set.join(', ')}];\nnums.sort();\nconsole.log(nums.join(" "));`, 'Without a compare function, sort() puts values in alphabetical (text) order, so "100" comes before "9".', [num, [...set].sort((a, b) => b - a).join(' '), set.join(' ')]); },
+  () => { const pool = ['0', '"0"', '""', '[]', 'null', '"false"', 'NaN', '-1', 'undefined', '{}'], v = sample(pool, 4), code = `console.log(${v.map(x => `Boolean(${x})`).join(', ')});`, ans = runJS(code)[0].split(' '), wr = new Set(); let t = 0; while (wr.size < 3 && t++ < 50) { const w = ans.map(x => rnd(2) ? (x === 'true' ? 'false' : 'true') : x).join(' '); if (w !== ans.join(' ')) wr.add(w); }
+    return jsq(code, 'Falsy values are false, 0, "", null, undefined and NaN. Everything else (even "0" and []) counts as true.', [...wr], 'What does this print? (true or false for each)'); },
+  () => { const a = pick(['var', 'let']), b = pick(['var', 'let']), x = int(1, 9), y = int(1, 9); return jsq(`if (true) {\n  ${a} a = ${x};\n  ${b} b = ${y};\n}\nconsole.log(typeof a);\nconsole.log(typeof b);`, 'var ignores the { } block and stays available outside it. let only exists inside the block, so outside it is undefined.', ['number\nnumber', 'undefined\nundefined', 'number\nundefined', 'undefined\nnumber']); },
+  () => { const a = int(2, 9), b = int(2, 9), c = int(2, 9), d = int(2, 9); return jsq(`console.log("${a}" * ${b});\nconsole.log("${a}" + ${b});\nconsole.log(Number("${c}") + ${d});`, '* turns the text into a number, but + joins text instead. Number() converts first, then it adds.'); }
+);
+
+/* =====================================================================
+   GUESS THE OUTPUT — HTML
+   ===================================================================== */
+GTO.html[1].push(
+  () => { const t = sample(['My Shop', 'Daily News', 'Fun Quiz', 'Home Page'], 1)[0], h = pick(['Welcome', 'Big Sale', 'Hello there']); return htq(`<html>\n  <head>\n    <title>${t}</title>\n  </head>\n  <body>\n    <h1>${h}</h1>\n  </body>\n</html>`, 'Which text appears on the page itself (not on the browser tab)?', h, [t, 'Both texts', 'Neither of them'], 'The <title> only shows on the browser tab. The visible page is what is inside <body>.'); },
+  () => { const w = sample(['Apple', 'Mango', 'Grape', 'Lemon', 'Peach'], 4), lv = sample([1, 2, 3, 4, 5, 6], 4), big = lv.indexOf(Math.max(...lv)); return htq(w.map((x, i) => `<h${lv[i]}>${x}</h${lv[i]}>`).join('\n'), 'Which text is displayed the smallest?', w[big], w.filter((_, i) => i !== big), 'The bigger the number, the smaller the heading. <h6> is the smallest.'); },
+  () => { const a = pick(['love', 'enjoy', 'need']), b = pick(['coffee', 'music', 'sleep']), c = b === 'music' ? 'books' : 'music', ask = rnd(2); return htq(`<p>I <em>${a}</em> ${b} and <strong>${c}</strong>.</p>`, ask ? 'Which word is shown in italics?' : 'Which word is shown in bold?', ask ? a : c, [ask ? c : a, 'Both words', 'Neither word'], '<em> is shown in italics and <strong> is shown in bold by default.'); },
+  () => { const w = sample(['red', 'green', 'blue', 'pink', 'gold'], 3), nl = int(2, 3), parts = w.slice(0, nl + 1); return htq(`<p>${parts.join('<br>')}</p>`, 'How many lines of text does the visitor see?', parts.length, [parts.length + 1, parts.length - 1, 1], '<br> starts a new line, so n line breaks make n + 1 lines.'); }
+);
+GTO.html[2].push(
+  () => { const n1 = int(2, 3), n2 = int(2, 3), w = sample(WORDS, n1 + n2), top = w.slice(0, n1), sub = w.slice(n1); const lines = ['<ul>']; top.forEach((x, i) => { if (i === 1) { lines.push(`  <li>${x}`, '    <ul>', ...sub.map(s => `      <li>${s}</li>`), '    </ul>', '  </li>'); } else lines.push(`  <li>${x}</li>`); }); lines.push('</ul>');
+    return htq(lines.join('\n'), 'How many bullet points appear in total (including the sub-list)?', n1 + n2, [n1, n2, n1 + n2 + 1], 'Every <li> is one bullet. Count the ones in the sub-list too.'); },
+  () => { const o = sample(['Small', 'Medium', 'Large', 'Huge'], 3), s = rnd(3); return htq(`<select>\n${o.map((x, i) => `  <option${i === s ? ' selected' : ''}>${x}</option>`).join('\n')}\n</select>`, 'Which option is showing when the page first loads?', o[s], o.filter((_, i) => i !== s), 'The selected attribute marks which option starts as the chosen one. Without it, the first would show.'); },
+  () => { const v = pick(['Ana', 'hello@mail.com', 'Ipoh']), ph = pick(['Type here', 'Your name', 'Search']); return htq(`<input type="text" value="${v}" placeholder="${ph}">`, 'What text is inside the box?', v, [ph, 'Both texts', 'The box is empty'], 'placeholder only shows when the box is empty. A value fills the box.'); },
+  () => { const w = sample(['A', 'B', 'C', 'D'], 4), kinds = shuffle(['show', 'hidden', 'dnone', 'red']).slice(0, 4), attr = { show: '', hidden: ' hidden', dnone: ' style="display:none"', red: ' style="color:red"' }, vis = w.filter((_, i) => kinds[i] === 'show' || kinds[i] === 'red');
+    const fmt = a => a.join(' and '), wr = new Set(); let t = 0; while (wr.size < 3 && t++ < 60) { const s = w.filter(() => rnd(2)); if (s.length && fmt(s) !== fmt(vis)) wr.add(fmt(s)); } return htq(w.map((x, i) => `<p${attr[kinds[i]]}>${x}</p>`).join('\n'), 'Which paragraphs can the visitor see?', fmt(vis), [...wr], 'hidden and display:none both remove an element from view. Changing the colour does not hide it.'); }
+);
+GTO.html[3].push(
+  () => { const tag = pick(['p', 'h1', 'div', 'ul']), what = { p: 'paragraphs', h1: 'main headings', div: 'boxes', ul: 'bullet lists' }[tag]; return htq(`<p>Use &lt;${tag}&gt; for ${what}.</p>`, 'What text does the visitor read?', `Use <${tag}> for ${what}.`, [`Use for ${what}.`, `Use &lt;${tag}&gt; for ${what}.`, `Use ${tag} for ${what}.`], '&lt; and &gt; are codes that display the characters < and > instead of starting a tag.'); },
+  () => { const rev = rnd(2), s = int(3, 8); return rev ? htq('<ol reversed>\n  <li>One</li>\n  <li>Two</li>\n  <li>Three</li>\n</ol>', 'What number is shown next to "One"?', 3, [1, 0, 2], 'reversed makes the list count down, so the first item gets the highest number.') : htq(`<ol start="${s}">\n  <li>One</li>\n  <li>Two</li>\n  <li>Three</li>\n</ol>`, 'What number is shown next to "Three"?', s + 2, [3, s + 3, s + 1], `start="${s}" makes the first item number ${s}, so the third is ${s + 2}.`); },
+  () => { const s = pick(['Read more', 'Show answer', 'Details']), p = pick(['Here are the secret details.', 'The answer is 42.', 'More info is hidden here.']); return htq(`<details>\n  <summary>${s}</summary>\n  <p>${p}</p>\n</details>`, 'The visitor has not clicked anything yet. What do they see?', s, [p, `${s} and ${p}`, 'Nothing at all'], '<details> starts closed. Only the <summary> shows until it is clicked.'); },
+  () => { const c = int(2, 3), cells = a => a.map(x => `    <td>${x}</td>`).join('\n'); return htq(`<table>\n  <tr>\n    <td colspan="${c}">Title</td>\n  </tr>\n  <tr>\n${cells(Array.from({ length: c }, (_, i) => i + 1))}\n  </tr>\n</table>`, 'How many columns wide is this table?', c, [c + 1, c - 1, 1], `The second row has ${c} cells, and colspan="${c}" makes the title cell stretch across all of them.`); }
+);
+
+/* =====================================================================
+   GUESS THE OUTPUT — CSS
+   ===================================================================== */
+GTO.css[1].push(
+  () => { let a = int(14, 40), b = int(14, 40); if (a === b) b += 6; return csq(`/* <h1>Title</h1>\n   <p>Text</p> */\n\nh1 {\n  font-size: ${a}px;\n}\n\np {\n  font-size: ${b}px;\n}`, 'Which one is displayed bigger?', a > b ? 'The heading' : 'The paragraph', ['The heading', 'The paragraph', 'They are the same size', 'It cannot be told'].filter(x => x !== (a > b ? 'The heading' : 'The paragraph')), 'A bigger font-size number means bigger text, whatever the tag is.'); },
+  () => { const tt = pick(['uppercase', 'lowercase', 'capitalize']), t = pick(['learn css today', 'Hello Big World', 'my first page']), res = { uppercase: t.toUpperCase(), lowercase: t.toLowerCase(), capitalize: t.replace(/\b\w/g, c => c.toUpperCase()) }[tt]; return csq(`/* <p>${t}</p> */\n\np {\n  text-transform: ${tt};\n}`, 'How is the text displayed?', res, Object.values({ uppercase: t.toUpperCase(), lowercase: t.toLowerCase(), capitalize: t.replace(/\b\w/g, c => c.toUpperCase()), none: t }), 'text-transform changes how letters are shown without changing the HTML itself.'); },
+  () => { const al = pick(['left', 'center', 'right']), T = { left: 'On the left', center: 'In the centre', right: 'On the right' }; return csq(`/* <h2>Hello</h2> inside a wide box */\n\nh2 {\n  text-align: ${al};\n}`, 'Where does the heading sit inside the box?', T[al], [...Object.values(T), 'Spread out on both sides'], 'text-align moves text left, centre or right inside its container.'); },
+  () => { const w = int(1, 6), st = pick(['solid', 'dashed', 'dotted']), c = pick(COLORS), mk = (w_, s_, c_) => `A ${w_}px ${s_} ${c_} line around the box`; return csq(`.box {\n  border: ${w}px ${st} ${c};\n}`, 'What does the border look like?', mk(w, st, c), [mk(w + 2, st, c), mk(w, pick(['solid', 'dashed', 'dotted'].filter(x => x !== st)), c), mk(w, st, pick(COLORS.filter(x => x !== c)))], 'The border shorthand is width, then style, then colour.'); },
+  () => { const prop = pick(['visibility: hidden', 'display: none']), hid = prop.startsWith('vis'); const A = 'Two disappears and the space closes up', B = 'Two is invisible but its space stays empty'; return csq(`/* <p>One</p>\n   <p class="x">Two</p>\n   <p>Three</p> */\n\n.x {\n  ${prop};\n}`, 'What does the page look like?', hid ? B : A, [A, B, 'Two is shown in grey', 'Two moves to the end of the page'], 'visibility: hidden keeps the gap. display: none removes the element completely.'); }
+);
+GTO.css[2].push(
+  () => { const p = pick([10, 16, 20, 24]), e = pick([1.5, 2, 0.5]); const r = p * e; return csq(`/* <div class="parent">\n     <p class="child">Hi</p>\n   </div> */\n\n.parent {\n  font-size: ${p}px;\n}\n\n.child {\n  font-size: ${e}em;\n}`, 'How big is the text in the child, in pixels?', `${r}px`, [`${e}px`, `${p}px`, `${p + e}px`], `1em equals the parent's font size, so ${e}em = ${e} × ${p}px = ${r}px.`); },
+  () => { const W = pick([200, 300, 400, 500]), pc = pick([10, 25, 50, 75]); return csq(`.parent {\n  width: ${W}px;\n}\n\n.child {\n  width: ${pc}%;\n}`, 'How wide is the child on screen?', `${W * pc / 100}px`, [`${pc}px`, `${W}px`, `${W - pc}px`], `${pc}% means ${pc}% of the parent's width: ${W} × ${pc / 100} = ${W * pc / 100}px.`); },
+  () => { const [c1, c2] = sample(COLORS, 2); return csq(`a {\n  color: ${c1};\n}\n\na:hover {\n  color: ${c2};\n}`, 'What colour is the link while the mouse is over it?', c2, [c1, ...sample(COLORS.filter(x => x !== c1 && x !== c2), 2), 'black'], ':hover only applies while the mouse pointer is on the element.'); },
+  () => { const s = pick(['odd', 'even', 'first-child', 'last-child']), c = pick(COLORS), T = { odd: 'Items 1, 3 and 5', even: 'Items 2 and 4', 'first-child': 'Only the first item', 'last-child': 'Only the last item' }; const sel = s === 'odd' || s === 'even' ? `li:nth-child(${s})` : `li:${s}`; return csq(`/* a list with 5 items */\n\n${sel} {\n  color: ${c};\n}`, 'Which items are coloured?', T[s], [...Object.values(T), 'All five items'], 'nth-child(odd) picks 1, 3, 5. nth-child(even) picks 2, 4. first-child and last-child pick the ends.'); },
+  () => { const o = pick([0, 0.5, 1]), T = { 0: 'Completely invisible, but it still takes up space', 0.5: 'Half see-through', 1: 'Fully solid' }; return csq(`.ghost {\n  opacity: ${o};\n}`, 'How visible is the element?', T[o], [...Object.values(T), 'Removed from the page'], 'opacity goes from 0 (see-through) to 1 (solid). It does not remove the element.'); }
+);
+GTO.css[3].push(
+  () => { const jc = pick(['flex-start', 'center', 'flex-end', 'space-between']), T = { 'flex-start': 'Bunched at the start (left)', center: 'Bunched in the middle', 'flex-end': 'Bunched at the end (right)', 'space-between': 'Spread out: first at the left edge, last at the right edge' }; return csq(`/* <div class="row"> holds three small items */\n\n.row {\n  display: flex;\n  justify-content: ${jc};\n}`, 'Where do the items sit along the row?', T[jc], Object.values(T), 'justify-content decides how flex items are placed along the main (row) direction.'); },
+  () => { const za = int(1, 9), zb = int(10, 20), top = rnd(2); const [a, b] = top ? [zb, za] : [za, zb]; return csq(`/* the two boxes overlap */\n\n.a {\n  position: absolute;\n  z-index: ${a};\n}\n\n.b {\n  position: absolute;\n  z-index: ${b};\n}`, 'Which box is drawn on top?', a > b ? 'Box A' : 'Box B', ['Box A', 'Box B', 'Neither: they cannot overlap', 'They mix together'], 'The higher z-index is drawn in front.'); },
+  () => { const W = pick([300, 400, 500]), m = pick([20, 40, 60]); return csq(`.parent {\n  width: ${W}px;\n}\n\n.child {\n  width: calc(100% - ${m}px);\n}`, 'How wide is the child?', `${W - m}px`, [`${W + m}px`, `${m}px`, `${W}px`], `100% of ${W}px is ${W}px, minus ${m}px leaves ${W - m}px.`); },
+  () => { const r = pick([10, 16, 20]), k = pick([2, 2.5, 3]); return csq(`html {\n  font-size: ${r}px;\n}\n\nh1 {\n  font-size: ${k}rem;\n}`, 'How big is the h1 text in pixels?', `${r * k}px`, [`${k}px`, `${r + k}px`, `${r}px`], `1rem equals the font size of the html element (${r}px), so ${k}rem = ${r * k}px.`); },
+  () => { const child = rnd(2); return csq(`/* <div>\n     <p>One</p>\n     <section>\n       <p>Two</p>\n     </section>\n   </div> */\n\ndiv ${child ? '> ' : ''}p {\n  color: red;\n}`, 'Which paragraphs turn red?', child ? 'Only One' : 'One and Two', ['Only One', 'Only Two', 'One and Two', 'Neither'].filter(x => x !== (child ? 'Only One' : 'One and Two')), child ? '> means a direct child only. "Two" is inside <section>, so it is not a direct child of div.' : 'A space means any descendant, however deep. Both paragraphs are inside the div.'); },
+  () => { const c = int(2, 4), n = int(5, 11), rows = Math.ceil(n / c); return csq(`/* the grid holds ${n} items */\n\n.grid {\n  display: grid;\n  grid-template-columns: repeat(${c}, 1fr);\n}`, 'How many rows does the grid need?', rows, [n, c, rows + 1, rows - 1].filter(x => x > 0 && x !== rows), `${n} items split into ${c} columns need ${n} ÷ ${c} = ${(n / c).toFixed(1)}, rounded up to ${rows} rows.`); }
+);
+
+/* =====================================================================
+   BUG HUNTER — HTML
+   ===================================================================== */
+BUG.html[1].push(
+  () => { const T = pick([['paragraph', 'p'], ['bold', 'b'], ['italic', 'i'], ['heading', 'h1']]), t = pick(['Hello world', 'Nice day', 'Good news']); return mkBug({ lang: 'html', title: 'Fix the tag name', lines: ['<body>', `  <${T[0]}>${t}</${T[0]}>`, '</body>'], bad: 1, fixed: `  <${T[1]}>${t}</${T[1]}>`, fixWrong: [`  <${T[0]}>${t}</${T[1]}>`, `  <${T[1]}>${t}</${T[0]}>`], err: E.html.tag, why: `HTML only knows its own tag names. There is no <${T[0]}> tag, the real one is <${T[1]}>.`, hint: 'Is that really the name of an HTML tag?' }); },
+  () => { const c = pick(['remember to add a photo', 'change this later', 'menu goes here']), t = pick(['Welcome', 'My Blog', 'Contact']); return mkBug({ lang: 'html', title: 'Fix the comment', lines: ['<body>', `  <!- ${c} ->`, `  <h1>${t}</h1>`, '</body>'], bad: 1, fixed: `  <!-- ${c} -->`, fixWrong: [`  <!-- ${c} ->`, `  </-- ${c} -->`], err: E.html.comment, why: 'An HTML comment starts with <!-- and ends with -->. Anything else is shown as normal text.', hint: 'Count the dashes at the start and at the end of the comment.' }); },
+  () => { const P = pick([['div', 'span'], ['p', 'div'], ['h2', 'p']]), t = pick(['Hello', 'Good job', 'Welcome back']); return mkBug({ lang: 'html', title: 'Fix the closing tag', lines: ['<body>', `  <${P[0]}>${t}</${P[1]}>`, '</body>'], bad: 1, fixed: `  <${P[0]}>${t}</${P[0]}>`, fixWrong: [`  <${P[0]}>${t}<${P[0]}>`, `  <${P[1]}>${t}</${P[0]}>`], err: E.html.mismatch, why: `<${P[0]}> must be closed with </${P[0]}>, not </${P[1]}>.`, hint: 'Do the opening and closing tag names match?' }); }
+);
+BUG.html[2].push(
+  () => { const f = pick(['photo', 'cat', 'logo']), alt = pick(['A photo', 'My cat', 'Our logo']); return mkBug({ lang: 'html', title: 'Fix the image tag', lines: ['<body>', `  <img src="${f}.png" alt="${alt}"`, '</body>'], bad: 1, fixed: `  <img src="${f}.png" alt="${alt}">`, fixWrong: [`  <img src="${f}.png" alt="${alt}"/`, `  <img src="${f}.png" alt="${alt}">></img>`], err: E.html.bracket, why: 'Every tag has to end with >. Without it, the browser keeps reading the next line as part of the tag.', hint: 'Look at the very end of the img line.' }); },
+  () => { const [a, b, c] = sample(['Hello', 'About us', 'Our team', 'News'], 3); return mkBug({ lang: 'html', title: 'Fix the ids', lines: [`<h1 id="title">${a}</h1>`, `<p id="intro">${b}</p>`, `<p id="title">${c}</p>`], bad: 2, fixed: `<p id="note">${c}</p>`, fixWrong: [`<p id="title" id="note">${c}</p>`, `<p id="">${c}</p>`], err: E.html.id, why: 'An id must be unique. Two elements with id="title" confuse CSS and JavaScript.', hint: 'Compare the id values on each line.' }); },
+  () => { const P = pick([['email', 'mail', 'Your email'], ['name', 'username', 'Your name'], ['pass', 'password', 'Password']]); return mkBug({ lang: 'html', title: 'Fix the label', lines: [`<label for="${P[0]}">${P[2]}</label>`, `<input type="text" id="${P[1]}">`], bad: 0, fixed: `<label for="${P[1]}">${P[2]}</label>`, fixWrong: [`<label id="${P[1]}">${P[2]}</label>`, `<label for="${P[1][0].toUpperCase() + P[1].slice(1)}">${P[2]}</label>`], err: E.html.labelfor, why: "A label's for value must match the id of its input exactly, so clicking the label can focus the box.", hint: 'Compare for="..." with the id of the input.' }); }
+);
+BUG.html[3].push(
+  () => { const T = pick([['checkbok', 'checkbox'], ['pasword', 'password'], ['emial', 'email']]); return mkBug({ lang: 'html', title: 'Fix the input type', lines: ['<form>', `  <input type="${T[0]}" name="field">`, '</form>'], bad: 1, fixed: `  <input type="${T[1]}" name="field">`, fixWrong: [`  <input type="${T[1]}s" name="field">`, `  <input type="${T[0]}" name="${T[1]}">`], err: E.html.value, why: `type only accepts certain words. "${T[0]}" is not one of them, the real one is "${T[1]}".`, hint: 'Read the value of type very carefully.' }); },
+  () => { const T = pick([['h7', 'h6'], ['h0', 'h1'], ['h9', 'h6']]), t = pick(['Small print', 'Footnote', 'Credits']); return mkBug({ lang: 'html', title: 'Fix the heading tag', lines: ['<body>', `  <${T[0]}>${t}</${T[0]}>`, '</body>'], bad: 1, fixed: `  <${T[1]}>${t}</${T[1]}>`, fixWrong: [`  <${T[0]}>${t}</${T[1]}>`, `  <${T[1]}>${t}</${T[0]}>`], err: E.html.tag, why: 'HTML only has headings h1 to h6. Any other number is not a real tag.', hint: 'How many heading levels does HTML have?' }); },
+  () => { const L = pick([['ul', 'ol'], ['ol', 'ul']]), w = sample(WORDS, 2); return mkBug({ lang: 'html', title: 'Fix the end of the list', lines: [`<${L[0]}>`, `  <li>${w[0]}</li>`, `  <li>${w[1]}</li>`, `</${L[1]}>`], bad: 3, fixed: `</${L[0]}>`, fixWrong: [`<${L[0]}>`, `</${L[1]}`], err: E.html.mismatch, why: `The list was opened with <${L[0]}>, so it must be closed with </${L[0]}>.`, hint: 'Which kind of list was opened at the top?' }); }
+);
+
+/* =====================================================================
+   BUG HUNTER — CSS
+   ===================================================================== */
+BUG.css[1].push(
+  () => { const t = pick(['make the text big', 'main colour', 'spacing']); return mkBug({ lang: 'css', title: 'Fix the comment', lines: ['p {', `  // ${t}`, '  font-size: 24px;', '}'], bad: 1, fixed: `  /* ${t} */`, fixWrong: [`  # ${t}`, `  <!-- ${t} -->`], err: E.css.jscomment, why: 'CSS comments are written between /* and */. The // style does not exist in CSS.', hint: 'How does CSS write a comment?' }); },
+  () => { const c = pick(COLORS); return mkBug({ lang: 'css', title: 'Fix the opening', lines: ['p', `  color: ${c};`, '  font-size: 18px;', '}'], bad: 0, fixed: 'p {', fixWrong: ['p (', 'p ['], err: E.css.brace, why: 'A rule needs { after the selector to start the list of declarations.', hint: 'Compare the first line with the last line.' }); },
+  () => { const n = pick(['note', 'intro', 'warning']), c = pick(COLORS); return mkBug({ lang: 'css', title: 'Fix the selector', lines: [`/* <p class="${n}">Hello</p> */`, `${n} {`, `  color: ${c};`, '}'], bad: 1, fixed: `.${n} {`, fixWrong: [`#${n} {`, `*${n} {`], err: E.css.selector, why: 'A class selector starts with a dot. Without it, CSS looks for a tag called ' + n + '.', hint: 'What goes in front of a class name?' }); }
+);
+BUG.css[2].push(
+  () => { const f = pick(['photo.jpg', 'banner.png', 'bg.svg']); return mkBug({ lang: 'css', title: 'Fix the image link', lines: ['.hero {', `  background-image: url(${f};`, '  height: 200px;', '}'], bad: 1, fixed: `  background-image: url(${f});`, fixWrong: [`  background-image: url(${f};);`, `  background-image: url[${f}];`], err: E.css.paren, why: 'url( needs a matching ) at the end.', hint: 'Count the ( and ) on the background line.' }); },
+  () => { const w = pick([480, 600, 768]); return mkBug({ lang: 'css', title: 'Fix the media query', lines: [`@media (max-width ${w}px) {`, '  .menu {', '    display: none;', '  }', '}'], bad: 0, fixed: `@media (max-width: ${w}px) {`, fixWrong: [`@media (max-width = ${w}px) {`, `@media [max-width: ${w}px] {`], err: E.css.colon, why: 'A media feature is written like a declaration: name, colon, value.', hint: 'What separates max-width from its value?' }); },
+  () => { const c = pick(COLORS); return mkBug({ lang: 'css', title: 'Fix the important flag', lines: ['p {', `  color: ${c} !imporant;`, '}'], bad: 1, fixed: `  color: ${c} !important;`, fixWrong: [`  color: ${c} important!;`, `  color: ${c} !impotant;`], err: E.css.spell, why: 'The keyword is !important. A misspelled one is ignored.', hint: 'Check the spelling after the exclamation mark.' }); },
+  () => mkBug({ lang: 'css', title: 'Fix the stacking order', lines: ['.popup {', '  position: absolute;', '  z-index: top;', '}'], bad: 2, fixed: '  z-index: 10;', fixWrong: ['  z-index: 10px;', '  z-index: "10";'], err: E.css.value, why: 'z-index only accepts whole numbers, with no unit and no quotes.', hint: 'What kind of value does z-index take?' })
+);
+BUG.css[3].push(
+  () => { const c = int(2, 4); return mkBug({ lang: 'css', title: 'Fix the grid', lines: ['.grid {', '  display: grid;', `  grid-template-columns: repeat(${c} 1fr);`, '}'], bad: 2, fixed: `  grid-template-columns: repeat(${c}, 1fr);`, fixWrong: [`  grid-template-columns: repeat[${c}, 1fr];`, `  grid-template-columns: repeat(${c}; 1fr);`], err: E.css.comma, why: 'The two arguments of repeat() are separated with a comma.', hint: 'What separates the 2 arguments inside repeat( )?' }); },
+  () => { const m = pick([20, 40, 60]); return mkBug({ lang: 'css', title: 'Fix the calculation', lines: ['.box {', `  width: calc(100%-${m}px);`, '}'], bad: 1, fixed: `  width: calc(100% - ${m}px);`, fixWrong: [`  width: calc(100% -${m}px);`, `  width: calc(100% - ${m});`], err: E.css.calc, why: 'Inside calc(), + and - need a space on both sides.', hint: 'Look at the spaces around the minus sign.' }); },
+  () => { const T = pick([['flex-direction', 'horizontal', 'row'], ['align-items', 'middle', 'center'], ['flex-wrap', 'multiple', 'wrap'], ['text-decoration', 'underlined', 'underline'], ['cursor', 'hand', 'pointer']]); return mkBug({ lang: 'css', title: 'Fix the keyword', lines: ['.item {', '  display: flex;', `  ${T[0]}: ${T[1]};`, '}'], bad: 2, fixed: `  ${T[0]}: ${T[2]};`, fixWrong: [`  ${T[0]}: "${T[2]}";`, `  ${T[0]}: ${T[1]}px;`], err: E.css.value, why: `${T[1]} is not a keyword that ${T[0]} understands. The right one is ${T[2]}.`, hint: 'The property is right. Is the keyword?' }); },
+  () => mkBug({ lang: 'css', title: 'Fix the animation', lines: ['@keyframes fade {', '  fom { opacity: 0; }', '  to { opacity: 1; }', '}'], bad: 1, fixed: '  from { opacity: 0; }', fixWrong: ['  form { opacity: 0; }', '  from: { opacity: 0; }'], err: E.css.spell, why: 'The starting keyframe is called from.', hint: 'Read the first keyframe name slowly.' })
+);
+
+/* =====================================================================
+   BUG HUNTER — JavaScript
+   ===================================================================== */
+BUG.js[1].push(
+  () => { const n = pick(NAMES); return mkBug({ lang: 'js', title: 'Fix the message', lines: [`let name = "${n}";`, 'console.log("Hello, " name);'], bad: 1, fixed: 'console.log("Hello, " + name);', fixWrong: ['console.log("Hello, " & name);', 'console.log("Hello, " . name);'], err: E.js.operator, why: 'Two pieces of text need an operator between them. + joins them together.', hint: 'What joins "Hello, " and name?' }); },
+  () => { const t = int(15, 38); return mkBug({ lang: 'js', title: 'Fix the weather check', lines: [`let temp = ${t};`, 'if (temp > 30) {', '  console.log("Hot");', '} elseif (temp > 20) {', '  console.log("Warm");', '}'], bad: 3, fixed: '} else if (temp > 20) {', fixWrong: ['} else (temp > 20) {', '} elsif (temp > 20) {'], err: E.js.name, why: 'In JavaScript it is two words: else if.', hint: 'Look at how else if is written.' }); },
+  () => { const c = pick(['Ipoh', 'Tokyo', 'Lima']); return mkBug({ lang: 'js', title: 'Fix the city', lines: [`let city = ${c};`, 'console.log(city);'], bad: 0, fixed: `let city = "${c}";`, fixWrong: [`let city = '${c};`, `let city = ("${c}";`], err: E.js.noquote, why: `Without quotes, JavaScript thinks ${c} is the name of a variable. Text must be wrapped in quotes.`, hint: 'Is the value a number, a variable, or text?' }); }
+);
+BUG.js[2].push(
+  () => { const it = sample(WORDS, 3); return mkBug({ lang: 'js', title: 'Fix the length', lines: [`let items = [${J(it)}];`, 'console.log(items.lenght);'], bad: 1, fixed: 'console.log(items.length);', fixWrong: ['console.log(items.length());', 'console.log(item.length);'], err: E.js.name, why: 'The property is spelled length (g before t).', hint: 'Spell the property out loud.' }); },
+  () => { const n = int(3, 6); return mkBug({ lang: 'js', title: 'Fix the loop header', lines: [`for (let i = 0, i < ${n}, i++) {`, '  console.log(i);', '}'], bad: 0, fixed: `for (let i = 0; i < ${n}; i++) {`, fixWrong: [`for (let i = 0; i < ${n}, i++) {`, `for (let i = 0 i < ${n} i++) {`], err: E.js.sep, why: 'A for loop has three parts, separated by semicolons.', hint: 'Which symbol separates the parts of a for loop?' }); },
+  () => { const n = int(3, 6); return mkBug({ lang: 'js', title: 'Fix the total', lines: ['let total = 0;', `for (let i = 1; i <= ${n}; i++) {`, '  total =+ i;', '}', 'console.log(total);'], bad: 2, fixed: '  total += i;', fixWrong: ['  total + i;', '  total =- i;'], err: E.js.swapop, why: '+= adds to the variable. =+ just sets it to positive i each time.', hint: 'Which way round is the add-and-store operator?' }); },
+  () => { const a = int(13, 18); return mkBug({ lang: 'js', title: 'Fix the age check', lines: [`let age = ${a};`, 'if (age > 12 && < 20) {', '  console.log("teen");', '}'], bad: 1, fixed: 'if (age > 12 && age < 20) {', fixWrong: ['if (age > 12 && age 20) {', 'if (age > 12 || < 20) {'], err: E.js.cond, why: 'Each side of && is its own full comparison, so age has to be written again.', hint: 'Is "< 20" a complete test on its own?' }); },
+  () => { const c = pick(['play', 'start', 'go']); return mkBug({ lang: 'js', title: 'Fix the selector', lines: [`// HTML: <button class="${c}">Go</button>`, `let btn = document.querySelector("#${c}");`, 'btn.textContent = "Clicked";'], bad: 1, fixed: `let btn = document.querySelector(".${c}");`, fixWrong: [`let btn = document.querySelector("${c}");`, `let btn = document.querySelector("*${c}");`], err: E.js.selector, why: 'querySelector uses CSS selectors: a dot for a class and # for an id.', hint: 'Does the HTML use a class or an id?' }); }
+);
+BUG.js[3].push(
+  () => { const m = pick(['Hello!', 'Welcome', 'Done']); return mkBug({ lang: 'js', title: 'Fix the call', lines: ['function greet() {', `  console.log("${m}");`, '}', 'greet;'], bad: 3, fixed: 'greet();', fixWrong: ['greet{};', 'greet[];'], err: E.js.call, why: 'Writing the name only points at the function. The ( ) actually runs it.', hint: 'What makes a function run?' }); },
+  () => { const c = sample(COLORS, 3); return mkBug({ lang: 'js', title: 'Fix the last item', lines: [`let colors = [${J(c)}];`, 'let last = colors[colors.length];', 'console.log(last);'], bad: 1, fixed: 'let last = colors[colors.length - 1];', fixWrong: ['let last = colors[colors.length + 1];', 'let last = colors[colors.length - 2];'], err: E.js.index, why: 'An array of 3 has indexes 0, 1 and 2. The last index is length - 1.', hint: 'If there are 3 items, what is the last index?' }); },
+  () => { const x = int(2, 9), y = int(2, 9); return mkBug({ lang: 'js', title: 'Fix the sum', lines: [`let a = "${x}";`, `let b = "${y}";`, `console.log(a + b); // we want ${x + y}`], bad: 2, fixed: 'console.log(Number(a) + Number(b));', fixWrong: ['console.log(String(a) + String(b));', 'console.log(a + b + 0);'], err: E.js.type, why: 'a and b are text, so + joins them. Number() turns them into numbers first.', hint: 'Are a and b numbers or text?' }); },
+  () => { const s = int(1, 5); return mkBug({ lang: 'js', title: 'Fix the variable', lines: [`let score = ${s};`, 'let score = score + 10;', 'console.log(score);'], bad: 1, fixed: 'score = score + 10;', fixWrong: ['const score = score + 10;', 'let score; = score + 10;'], err: E.js.redeclare, why: 'let can only declare a name once. To change it later, leave out let.', hint: 'Does score need to be declared again?' }); }
+);
+
+/* =====================================================================
+   CODE ARRANGEMENT
+   ===================================================================== */
+ARR.html[1].push(
+  () => { const t = pick(['My Pet', 'Our Trip', 'Fun Facts']), f = pick(['cat', 'dog', 'sun']), alt = pick(['A cute pet', 'Happy day', 'Bright sun']); return mkArr('html', `In the body, show the heading "${t}" and then the picture ${f}.png with the alt text "${alt}".`, ['<body>', `<h1>${t}</h1>`, `<img src="${f}.png" alt="${alt}">`, '</body>'], 'Elements appear in the order they are written, and everything visible lives inside body.'); },
+  () => { const t = pick(['Start here', 'Quick links']), u = pick(['home', 'menu', 'about']), tx = pick(['Go home', 'See the menu', 'About us']); return mkArr('html', `In the body, add the heading "${t}" and then a link to ${u}.html with the text "${tx}".`, ['<body>', `<h2>${t}</h2>`, `<a href="${u}.html">${tx}</a>`, '</body>'], 'A link is an <a> element. href holds the address and the text between the tags is clickable.'); },
+  () => { const [a, b] = sample(['Morning', 'Noon', 'Evening', 'Night'], 2); return mkArr('html', `Show the paragraph "${a}", then a horizontal line, then the paragraph "${b}".`, ['<body>', `<p>${a}</p>`, '<hr>', `<p>${b}</p>`, '</body>'], '<hr> draws a horizontal line. It sits between the two paragraphs, in the order you write it.'); },
+  () => { const [a, b] = sample(['Hello', 'Welcome', 'Good day'], 2), c = pick(['Enjoy your stay.', 'See you soon.']); return mkArr('html', `Inside the body, show the heading "${a}" and then two paragraphs: "${b}" and "${c}".`, ['<body>', `<h1>${a}</h1>`, `<p>${b}</p>`, `<p>${c}</p>`, '</body>'], 'Each block element goes on its own and appears in order.'); }
+);
+ARR.html[2].push(
+  () => { const t = pick(['My Site', 'Study Notes', 'Recipes']), h = pick(['Welcome', 'Hello there', 'Start']); return mkArr('html', `Build a full page: put the tab title "${t}" in the head, then show the heading "${h}" in the body.`, ['<html>', '<head>', `<title>${t}</title>`, '</head>', '<body>', `<h1>${h}</h1>`, '</body>', '</html>'], 'head holds information about the page (like the title) and body holds what people see.'); },
+  () => { const p = sample(['Home', 'Menu', 'About', 'Contact', 'Shop'], 3); return mkArr('html', `Make a menu list with three links in this order: ${p.join(', ')} (each links to its lowercase name .html).`, ['<ul>', ...p.map(x => `<li><a href="${x.toLowerCase()}.html">${x}</a></li>`), '</ul>'], 'Each link sits inside its own <li>, and the <ul> wraps them all.'); },
+  () => { const l = pick(['Your name', 'Your email', 'Search']), b = pick(['Send', 'Go', 'Submit']); return mkArr('html', `Build a form with the label "${l}", then a text box, then a button "${b}".`, ['<form>', `<label>${l}</label>`, '<input type="text">', `<button>${b}</button>`, '</form>'], 'Everything in a form sits between <form> and </form>.'); },
+  () => { const t = pick(['How to make tea', 'Study steps']), s = sample(['Boil water', 'Add the leaves', 'Wait', 'Pour', 'Enjoy'], 3); return mkArr('html', `Show the heading "${t}" and then a numbered list with these steps in order: ${s.join(', ')}.`, [`<h2>${t}</h2>`, '<ol>', ...s.map(x => `<li>${x}</li>`), '</ol>'], 'An ordered list <ol> numbers its <li> items automatically.'); }
+);
+ARR.html[3].push(
+  () => { const [a, b, c, d] = sample(['Name', 'Age', 'Ana', '20', 'Ben', '22', 'Item', 'Price'], 4); return mkArr('html', `Build a table: the first row has the header cells ${a} and ${b}, the second row has the normal cells ${c} and ${d}.`, ['<table>', '<tr>', `<th>${a}</th>`, `<th>${b}</th>`, '</tr>', '<tr>', `<td>${c}</td>`, `<td>${d}</td>`, '</tr>', '</table>'], '<th> is a header cell and <td> is a normal cell. Both sit inside a row <tr>.'); },
+  () => { const [a, b] = sample(WORDS, 2); return mkArr('html', `Make a bullet "${a}" that has its own sub-list with one bullet "${b}".`, ['<ul>', `<li>${a}`, '<ul>', `<li>${b}</li>`, '</ul>', '</li>', '</ul>'], 'A sub-list lives inside the <li> of its parent item, and is closed before that <li> closes.'); },
+  () => { const o = sample(['Small', 'Medium', 'Large'], 2); return mkArr('html', `Build a form with a drop-down that has the options ${o[0]} then ${o[1]}, followed by a button "Send".`, ['<form>', '<select>', `<option>${o[0]}</option>`, `<option>${o[1]}</option>`, '</select>', '<button>Send</button>', '</form>'], 'The options sit inside <select>, and the select and button sit inside <form>.'); },
+  () => { const t = pick(['My Blog', 'Daily Notes']), p = pick(['Welcome to my page.', 'Thanks for visiting.']); return mkArr('html', `In the body, build a header with the heading "${t}", followed by a main area with the paragraph "${p}".`, ['<body>', '<header>', `<h1>${t}</h1>`, '</header>', '<main>', `<p>${p}</p>`, '</main>', '</body>'], 'header and main are page sections. Each one is opened and closed before the next begins.'); }
+);
+ARR.css[1].push(
+  () => { const cm = pick(['paragraph colour', 'text style', 'main text']), c = pick(COLORS); return mkArr('css', `Write the comment "${cm}" first, then give every paragraph the colour ${c}.`, [`/* ${cm} */`, 'p {', `color: ${c};`, '}'], 'A comment is wrapped in /* */. It does not change how the page looks.'); },
+  () => { const w = int(1, 4), c = pick(COLORS), p = pick([8, 12, 16]); return mkArr('css', `Style .box: a ${w}px solid ${c} border first, then padding of ${p}px.`, ['.box {', `border: ${w}px solid ${c};`, `padding: ${p}px;`, '}'], 'Declarations go between the braces, each ending with a semicolon.'); },
+  () => { const ff = pick(['Arial, sans-serif', 'Georgia, serif', 'monospace']), s = pick([16, 18, 20]); return mkArr('css', `Style the body: set the font-family to ${ff}, then the font-size to ${s}px.`, ['body {', `font-family: ${ff};`, `font-size: ${s}px;`, '}'], 'Selector, opening brace, declarations, closing brace.'); },
+  () => { const c = pick(COLORS); return mkArr('css', `Style every link: colour ${c} first, then remove the underline.`, ['a {', `color: ${c};`, 'text-decoration: none;', '}'], 'text-decoration: none removes the underline from links.'); }
+);
+ARR.css[2].push(
+  () => { const [a, b] = sample(COLORS, 2); return mkArr('css', `Write two rules: links are ${a}, then links turn ${b} when hovered (normal rule first).`, ['a {', `color: ${a};`, '}', 'a:hover {', `color: ${b};`, '}'], ':hover is a state of the same element. It comes after the normal rule.'); },
+  () => { const w = pick([480, 600, 768]); return mkArr('css', `Write a media query for screens up to ${w}px wide that hides the .menu.`, [`@media (max-width: ${w}px) {`, '.menu {', 'display: none;', '}', '}'], 'The inner rule closes first, then the media query closes. There are two closing braces.'); },
+  () => mkArr('css', 'Make .wrapper a flex container: display flex, then centre horizontally, then centre vertically.', ['.wrapper {', 'display: flex;', 'justify-content: center;', 'align-items: center;', '}'], 'display: flex first, then justify-content (horizontal) and align-items (vertical).'),
+  () => { const c = pick(COLORS), r = pick([4, 8, 12]); return mkArr('css', `Style .btn: background ${c}, then white text, then rounded corners of ${r}px, then a pointer cursor.`, ['.btn {', `background: ${c};`, 'color: white;', `border-radius: ${r}px;`, 'cursor: pointer;', '}'], 'Follow the order the task lists the declarations.'); }
+);
+ARR.css[3].push(
+  () => { const c = int(2, 4), g = pick([8, 12, 16]); return mkArr('css', `Make .gallery a grid with ${c} equal columns (repeat(${c}, 1fr)) and a gap of ${g}px. Display first.`, ['.gallery {', 'display: grid;', `grid-template-columns: repeat(${c}, 1fr);`, `gap: ${g}px;`, '}'], 'display: grid turns the grid on, then the columns and gap shape it.'); },
+  () => mkArr('css', 'Write a fade animation: @keyframes fade going from opacity 0 to 1, then apply it to .box for 1s.', ['@keyframes fade {', 'from { opacity: 0; }', 'to { opacity: 1; }', '}', '.box {', 'animation: fade 1s;', '}'], 'Define the keyframes first, then use them by name.'),
+  () => { const c = pick(COLORS); return mkArr('css', `Create a CSS variable --main with the value ${c} on :root, then use it as the background of .btn.`, [':root {', `--main: ${c};`, '}', '.btn {', 'background: var(--main);', '}'], 'Variables are defined on :root and read with var(--name).'); },
+  () => mkArr('css', 'Place a badge in the top-right corner: .parent is position relative, then .badge is absolute with top 0 and right 0.', ['.parent {', 'position: relative;', '}', '.badge {', 'position: absolute;', 'top: 0;', 'right: 0;', '}'], 'An absolute child is placed relative to the nearest positioned parent.')
+);
+ARR.js[1].push(
+  () => { const w = int(2, 9), h = int(2, 9); return mkArr('js', 'Create width, then height, then calculate the area and print it.', [`let width = ${w};`, `let height = ${h};`, 'let area = width * height;', 'console.log(area);'], 'Every variable is created before it is used.'); },
+  () => { const n = pick(NAMES); return mkArr('js', 'Store a name as a const, build a greeting from it, then print the greeting.', [`const name = "${n}";`, 'const greeting = "Hi " + name;', 'console.log(greeting);'], 'The greeting needs name, so name must come first.'); },
+  () => { const n = int(11, 20); return mkArr('js', `Store ${n}, and print "big" only if it is more than 10.`, [`let n = ${n};`, 'if (n > 10) {', 'console.log("big");', '}'], 'The if line opens the block and } closes it.'); },
+  () => mkArr('js', 'Start a counter at 0, increase it twice, then print it.', ['let count = 0;', 'count++;', 'count++;', 'console.log(count);'], 'Create it, change it, then print it.')
+);
+ARR.js[2].push(
+  () => { const n = pick(NAMES); return mkArr('js', `Define a function greet that prints "Hi " plus a name, then call it with "${n}".`, ['function greet(name) {', 'console.log("Hi " + name);', '}', `greet("${n}");`], 'A function must be defined before it is called.'); },
+  () => mkArr('js', 'Create an empty array, push "a", push "b", then print how many items there are.', ['let list = [];', 'list.push("a");', 'list.push("b");', 'console.log(list.length);'], 'Create the array first, add the items, then read the length.'),
+  () => { const n = int(3, 5); return mkArr('js', `Count down from ${n} with a while loop, printing the number and then decreasing it.`, [`let n = ${n};`, 'while (n > 0) {', 'console.log(n);', 'n--;', '}'], 'Print first, then change n, all inside the loop.'); },
+  () => { const f = sample(WORDS, 3); return mkArr('js', 'Make an array of fruits and print each one using for...of.', [`let fruits = [${J(f)}];`, 'for (let f of fruits) {', 'console.log(f);', '}'], 'The array has to exist before the loop that reads it.'); }
+);
+ARR.js[3].push(
+  () => { const a = int(2, 9), b = int(2, 9); return mkArr('js', `Define add(a, b) that returns the sum, store add(${a}, ${b}) in result, then print result.`, ['function add(a, b) {', 'return a + b;', '}', `let result = add(${a}, ${b});`, 'console.log(result);'], 'Define the function, call it into a variable, then print the variable.'); },
+  () => { const t = int(2, 6), n = Array.from({ length: 5 }, () => int(1, 9)); return mkArr('js', `Make an array of numbers, keep only those bigger than ${t} in "big", then print how many there are.`, [`let nums = [${n.join(', ')}];`, `let big = nums.filter(n => n > ${t});`, 'console.log(big.length);'], 'filter needs the array first, and the result is used last.'); },
+  () => mkArr('js', 'Try to parse bad JSON text; if it fails, print "Invalid".', ['let text = "{bad";', 'try {', 'JSON.parse(text);', '} catch (e) {', 'console.log("Invalid");', '}'], 'try holds the risky code. catch runs only if it fails.'),
+  () => mkArr('js', 'When the button is clicked, print "Clicked". Find the button first.', ['let btn = document.querySelector("button");', 'btn.addEventListener("click", () => {', 'console.log("Clicked");', '});'], 'Find the element first, then attach the listener to it.'),
+  () => { const n = int(30, 95); return mkArr('js', `Store a score of ${n}, then print "A" if it is 80 or more, "B" if 50 or more, otherwise "C".`, [`let score = ${n};`, 'if (score >= 80) {', 'console.log("A");', '} else if (score >= 50) {', 'console.log("B");', '} else {', 'console.log("C");', '}'], 'Conditions are tested top to bottom: if, else if, else, and one final }.'); }
+);
+
+/* =====================================================================
+   SMARTER QUESTION PICKER
+   - walks through ALL templates before any template comes back
+   - never repeats a template inside the last 3 questions (also across rounds)
+   - re-rolls anything that looks too similar to the last 2 questions
+   - favours templates you have not seen for the longest time
+   ===================================================================== */
+const QHIST = {};   // kept in memory only, so there is no tracking between visits
+function qTokens(q) {
+  const p = q.pub, raw = p.type === 'gto' ? p.code + ' ' + p.prompt : p.type === 'bug' ? p.lines.join(' ') + ' ' + p.title : p.prompt + ' ' + p.pieces.join(' ');
+  return new Set(raw.toLowerCase().replace(/"[^"]*"|'[^']*'/g, ' s ').replace(/#[0-9a-f]{3,8}\b/g, ' c ').replace(/\d+(\.\d+)?/g, ' n ').split(/[^a-z_$.:@-]+/).filter(Boolean));
+}
+function qSim(a, b) {
+  const x = a._tok || (a._tok = qTokens(a)), y = b._tok || (b._tok = qTokens(b)); let i = 0; x.forEach(t => { if (y.has(t)) i++; });
+  return i / ((x.size + y.size - i) || 1);
+}
 function genQuestions(game, topic, level, n) {
-  const tbl = ({ gto: GTO, bug: BUG, arr: ARR })[game][topic][level], out = [], seen = new Set(); let t = 0;
-  while (out.length < n && t++ < 300) { const q = pick(tbl)(); const k = JSON.stringify(q.pub); if (!seen.has(k)) { seen.add(k); out.push(q); } }
-  while (out.length < n) out.push(pick(tbl)());
+  const tbl = ({ gto: GTO, bug: BUG, arr: ARR })[game][topic][level], key = game + topic + level;
+  const H = QHIST[key] || (QHIST[key] = { last: new Array(tbl.length).fill(-1), tick: 0, recent: [], seen: [], lastQs: [] });
+  const out = [], win = Math.min(3, tbl.length - 1);
+  for (let i = 0; i < n; i++) {
+    const seq = [...H.recent, ...out.map(q => q.tpl)], avoid = new Set(seq.slice(-win));
+    const cand = shuffle(tbl.map((_, k) => k).filter(k => !avoid.has(k))).sort((a, b) => H.last[a] - H.last[b]);
+    let pool = cand.slice(0, Math.max(2, Math.ceil(cand.length / 2))), best = null, bestScore = 9;
+    const prev = [...H.lastQs, ...out].slice(-2);
+    for (let t = 0; t < 16; t++) {
+      if (t === 8) pool = cand;
+      const k = pick(pool), q = tbl[k](); q.tpl = k;
+      const sig = JSON.stringify(q.pub), dup = H.seen.includes(sig) || out.some(o => JSON.stringify(o.pub) === sig);
+      const sim = prev.length ? Math.max(...prev.map(p => qSim(p, q))) : 0, score = (dup ? 1 : 0) + sim;
+      if (score < bestScore) { best = q; bestScore = score; }
+      if (!dup && sim < 0.6) break;
+    }
+    out.push(best); H.tick++; H.last[best.tpl] = H.tick; H.seen.push(JSON.stringify(best.pub)); if (H.seen.length > 80) H.seen.shift();
+  }
+  H.recent = [...H.recent, ...out.map(q => q.tpl)].slice(-3); H.lastQs = out.slice(-2);
   return out;
 }
+
+/* ---- registry ---- */
 const grade = (q, a) => q.pub.type === 'gto' ? a === q.ans : q.pub.type === 'bug' ? !!a && a.err === q.ans.err && a.fix === q.ans.fix : Array.isArray(a) && a.length === q.ans.length && a.every((x, i) => x === q.ans[i]);
 const answerText = q => q.pub.type === 'gto' ? q.pub.options[q.ans] : q.pub.type === 'bug' ? `${q.pub.errOpts[q.ans.err]}\n${q.pub.fixOpts[q.ans.fix].trim()}` : q.ans.join('\n');
 
